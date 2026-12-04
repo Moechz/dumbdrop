@@ -51,7 +51,7 @@ component is relicensed by this package.
 |---|---|
 | Packaging files (`src/`, `scripts/`, `tools/`, `test/`, README, CHANGELOG, this notice) | **MIT** — see [`LICENSE`](LICENSE) |
 | Copyright | Copyright (c) 2026 Moechz |
-| Privacy policy | [`PRIVACY.md`](PRIVACY.md) — also the target of the package `help` link |
+| Privacy policy | [`PRIVACY.md`](PRIVACY.md) — summarised on the public help page <https://moechz.github.io/dumbdrop/>, which is the package `help` link |
 
 The packaging files are original work. They contain no copy of the upstream
 application source code, so the GPL-3.0 obligations for the application are
@@ -73,9 +73,10 @@ not redistribute a modified DumbDrop binary.
 ## Security note
 
 The upstream project has published no release, tag or image newer than the
-commit pinned above. A high/critical CVE finding in the upstream runtime
-therefore cannot be fixed by moving to a newer upstream build at this time. The
-finding is tracked in [`CHANGELOG.md`](CHANGELOG.md) together with the
-mitigations available to users (keep the app on the LAN, do not expose port
-8162, set `DUMBDROP_PIN`). This package will move to a fixed upstream image as
-soon as one is published.
+commit pinned above, so the high/critical CVE finding (T1) in the upstream
+runtime cannot be fixed by moving to a newer upstream build at this time. The
+measured scan, the per-component reachability analysis, the compensating
+controls and the follow-up plan are recorded in [`SECURITY.md`](SECURITY.md);
+the short version for users is in the help page (keep the app on the LAN, do
+not expose port 8162, set `DUMBDROP_PIN`). This package will move to a fixed
+upstream image as soon as one is published.

@@ -1,0 +1,128 @@
+# ===========================================================================
+# DumbDrop for TerraMaster TOS 7 (Docker application)
+# ===========================================================================
+# Upstream image : dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960
+#                  (Docker Hub, official multi-arch image, used unmodified)
+#                  -> https://github.com/DumbWareio/DumbDrop
+#                  OCI index sha256:8a377413d4e041410ec734deb1ad085caa3adfeebeab0f6f342272d234b86e52
+#                  linux/amd64 sha256:9b4584d1cc4ee456aabd7271428f422dd349d9cc89e923ca42d22732e1cc93ad
+#                  linux/arm64 sha256:43b9a29dda1f92fb6b5a92894acb158bb9250186720b872f873215ee204e7d88
+#
+# Ports   : host 8162 -> container 3000. The host port is in the
+#           TOS-recommended 8000-19999 range and is not one of the reserved
+#           ports (22/80/443/445/3306/5050/5432/6379/8181/8443).
+# Volumes : all persistent data lives below
+#           /Volume1/DockerAppData/dumbdropdocker/. The /Volume* wildcard is
+#           deliberately NOT used: the platform does not expand it.
+# TOS rules honoured: Docker Hub image with a fixed tag (never ':latest'),
+#           container_name == application id, restart: unless-stopped, no
+#           privileged mode, no network_mode: host, explicit TZ, a healthcheck
+#           on the only service, and x-app-meta as the last block.
+# User    : the service itself runs as the unprivileged uid 1000. The container
+#           has to *start* as the image default (root) because the linux/arm64
+#           flavour of the upstream image ships /usr/src/app owned by root and
+#           DumbDrop rewrites <app>/public/*.json at every start; as uid 1000
+#           that write fails with EACCES and the container restart-loops
+#           (review item F2). The wrapper below chowns the two writable paths
+#           and exec()s node through su as uid 1000, so PID 1 is the server and
+#           no long-lived process is root. Exactly three capabilities are kept
+#           (CHOWN, SETUID, SETGID) and no-new-privileges is set. Full evidence
+#           and reasoning: docs/ROOT-PRIVILEGE.md in the source repository.
+# Escaping: docker compose interpolates ${VAR}/$VAR in compose files, so any
+#           '$' meant for the shell is written '$$'.
+#
+# NOTE for maintainers: never place a comment line directly in front of a
+# "- value" sequence item (ports, volumes, ...). The official
+# TOSAppSelfTestingTool parses the compose file line by line; a comment inside
+# a sequence makes it skip its permission sync, the mounted directories stay
+# root-owned and the non-root container cannot write into them.
+
+services:
+  dumbdropdocker:
+    image: dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960
+    container_name: dumbdropdocker
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        #!/bin/sh
+        # ===========================================================================
+        # TOS wrapper for DumbDrop - ownership fix, then drop to the application user.
+        # ===========================================================================
+        # The upstream image is used unmodified. What it is NOT is identical across
+        # architectures: the linux/amd64 manifest ships /usr/src/app owned by node:node,
+        # the linux/arm64 manifest ships the same tree owned by root:root (verified from
+        # the registry layer tarballs - see docs/ROOT-PRIVILEGE.md).
+        #
+        # DumbDrop regenerates asset-manifest.json and manifest.json inside
+        # <app>/public on every start, *after* the HTTP server starts listening
+        # (src/scripts/pwa-manifest-generator.js). As uid 1000 that write fails with
+        # EACCES on aarch64, node exits 1 and the container restarts in a loop - the
+        # review item F2 ("default root starts with HTTP 200, forced uid 1000 exits 1").
+        #
+        # So the container starts with the image default user only long enough to take
+        # ownership of the two writable paths, then exec()s the server as uid 1000.
+        # The compose service keeps cap_drop: ALL plus exactly CHOWN/SETUID/SETGID (the
+        # capabilities chown and su need) and no-new-privileges. No long-lived process
+        # runs as root - see docs/ROOT-PRIVILEGE.md.
+        #
+        # DumbDrop only needs writable paths on the persistent volume:
+        #   /data/uploads   uploaded files and the .metadata/ upload-session folder
+        #   /data           HOME for node/npm and for optional Apprise state
+        # ===========================================================================
+        set -eu
+
+        APP_UID=1000
+        APP_GID=1000
+
+        # 1. The application tree must be writable by the application user. Ask the
+        #    target user, not root: with cap_drop ALL, root's own access() check no
+        #    longer implies "everybody can write".
+        if ! su node -s /bin/sh -c 'test -w /usr/src/app/public' 2>/dev/null; then
+          echo "dumbdrop: /usr/src/app/public is not writable by uid $${APP_UID} - correcting ownership" >&2
+          chown "$${APP_UID}:$${APP_GID}" /usr/src/app/public
+        fi
+
+        # 2. The data volume may have been created by an older (root) install. Create
+        #    uploads/ as the application user, never as root: a root-owned uploads/
+        #    would leave the service able to listen but unable to store anything.
+        if ! su node -s /bin/sh -c 'mkdir -p /data/uploads' 2>/dev/null; then
+          echo "dumbdrop: /data is not writable by uid $${APP_UID} - correcting ownership" >&2
+          chown -R "$${APP_UID}:$${APP_GID}" /data
+          su node -s /bin/sh -c 'mkdir -p /data/uploads'
+        fi
+
+        # 3. Start the unmodified application as the unprivileged application user.
+        #    `su` exec()s, so PID 1 is node itself and SIGTERM reaches the graceful
+        #    shutdown handler in src/server.js directly.
+        exec su node -s /bin/sh -c \
+          'cd /usr/src/app && HOME=/data UPLOAD_DIR=/data/uploads exec node src/server.js'
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8162:3000"
+    environment:
+      TZ: "Asia/Shanghai"
+      HOME: "/data"
+      UPLOAD_DIR: "/data/uploads"
+    volumes:
+      - /Volume1/DockerAppData/dumbdropdocker/data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+# TOS App Center web metadata (must be the last block of the file):
+# web.port is the published host port above, protocol is http.
+x-app-meta:
+  web:
+    port: 8162
+    protocol: http

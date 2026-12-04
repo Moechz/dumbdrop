@@ -88,8 +88,13 @@ chk(not re.search(r"\d+\.\d+\.\d+\.\d+", json.dumps(_cfg_noversion, ensure_ascii
 for key in ("help", "official", "Official"):
     v = cfg.get(key)
     if v:
-        chk(v.startswith("https://github.com/"),
-            f"{key} must be a github.com URL (the link checker performs an HTTP GET)")
+        # `help` may also be a rendered GitHub Pages site (moechz.github.io/<repo>/),
+        # which is what the review asks for (P2: a rendered help page, not a
+        # code-browsing view). Both forms are public and open without signing in.
+        ok_url = v.startswith("https://github.com/") or (
+            key == "help" and re.fullmatch(r"https://[a-z0-9-]+\.github\.io/[a-z0-9-]+/", v) is not None)
+        chk(ok_url, f"{key} must be a public github.com or github.io URL "
+                    "(the link checker performs an HTTP GET)")
 
 # ---- lang -------------------------------------------------------------------
 lang = (stage / f"{appid}.lang").read_text(encoding="utf-8")
@@ -211,13 +216,31 @@ if st:
 comp = (stage / "docker-compose.yml").read_text(encoding="utf-8")
 comp_nc = "\n".join(l for l in comp.splitlines() if not l.lstrip().startswith("#"))
 socket_ok = bool(spec.get("docker_socket"))
+# Documented exception: a wrapper may start as root only to repair ownership and
+# immediately drop to the application user (see docs/ROOT-PRIVILEGE.md). It must
+# be declared in the spec (`init_root: true`), keep cap_drop: ALL and add only
+# the three capabilities chown/su need. Anything else still fails.
+init_root = bool(spec.get("init_root"))
 # Match the actual compose keys, not substrings: image tags such as
 # "qdrant:<ver>-unprivileged" must not trip the "privileged" rule.
 for banned, pat in (("privileged", r"^\s+privileged:\s*true"),
                     ("network_mode", r"^\s+network_mode:"),
-                    ("cap_add", r"^\s+cap_add:"),
                     ("pid", r"^\s+pid:"), ("ipc", r"^\s+ipc:")):
     chk(re.search(pat, comp_nc, re.M) is None, f"compose must not use {banned}")
+if init_root:
+    _m = re.search(r"^\s+cap_add:\s*$\n((?:\s+-\s*[A-Z_]+\s*\n?)+)", comp_nc, re.M)
+    _caps = set(re.findall(r"-\s*([A-Z_]+)", _m.group(1))) if _m else set()
+    chk(re.search(r"^\s+cap_drop:\s*$\n\s+-\s*ALL\s*$", comp_nc, re.M) is not None,
+        "init_root requires cap_drop: ALL")
+    chk("cap_add" in comp_nc and _caps <= {"CHOWN", "SETUID", "SETGID"},
+        f"init_root may only add CHOWN/SETUID/SETGID, got {sorted(_caps)}")
+    chk(re.search(r"^\s+security_opt:\s*$\n\s+-\s*[\"']?no-new-privileges:true", comp_nc, re.M)
+        is not None, "init_root requires security_opt: no-new-privileges:true")
+    chk((root / "docs" / "ROOT-PRIVILEGE.md").exists(),
+        "init_root requires docs/ROOT-PRIVILEGE.md with the measured justification")
+else:
+    chk(re.search(r"^\s+cap_add:", comp_nc, re.M) is None,
+        "compose must not use cap_add")
 
 # The Docker socket is refused unless the spec carries the documented exception
 # (docker_socket: true + docker_socket_reason + group_add). Apps that *are* a
@@ -238,8 +261,17 @@ chk(re.search(rf"container_name:\s*{appid}\s*$", comp_nc, re.M) is not None,
     "main container_name must equal appid")
 services = comp_nc.count("container_name:")
 chk(services >= 1, "expected at least one service")
-chk(comp_nc.count(f'user: "{spec.get("user", "1000:1000")}"') == services,
-    f"every service must pin user {spec.get('user', '1000:1000')}")
+if init_root:
+    # The container starts with the image default user, repairs ownership and
+    # exec()s the server as 1000. The compose file must therefore NOT pin a
+    # user, and the embedded wrapper must contain the drop.
+    chk(re.search(r"^\s+user:", comp_nc, re.M) is None,
+        "init_root: do not pin user in compose (the wrapper drops to 1000 itself)")
+    chk("chown" in comp and re.search(r"exec su node|setpriv --reuid 1000", comp) is not None,
+        "init_root: the wrapper must chown the writable paths and drop to uid 1000")
+else:
+    chk(comp_nc.count(f'user: "{spec.get("user", "1000:1000")}"') == services,
+        f"every service must pin user {spec.get('user', '1000:1000')}")
 chk(comp_nc.count("restart: unless-stopped") == services,
     "every service must use restart: unless-stopped")
 chk(comp_nc.count("healthcheck:") == services, "every service must define a healthcheck")
@@ -334,7 +366,8 @@ if mode == "wrapper":
         chk("$$" not in source, "src/entrypoint.sh must not contain '$$'")
         chk(embedded == source.replace("$", "$$"),
             "embedded entrypoint differs from src/entrypoint.sh")
-        chk("set -u" in embedded, "entrypoint must keep 'set -u'")
+        chk(re.search(r"set -[a-z]*u", embedded) is not None,
+            "entrypoint must keep 'set -u'")
 
 if errs:
     print("VERIFY FAIL:")

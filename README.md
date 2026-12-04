@@ -26,7 +26,7 @@ the isolated staging test.
 |---|---|
 | Container image | `dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960` — the **official multi-arch upstream image**, pinned by commit, used unmodified (`linux/amd64` + `linux/arm64`) |
 | Open | `http://<NAS-IP>:8162/` (container port 3000) |
-| Runs as | non-root, `user: "1000:1000"` |
+| Runs as | the wrapper starts as the image default user, fixes ownership of the writable paths and `exec`s the server as **uid 1000** (`docker top` shows the node process as uid 1000, not root) — see [docs/ROOT-PRIVILEGE.md](docs/ROOT-PRIVILEGE.md) |
 | Persistent data | `/Volume1/DockerAppData/dumbdropdocker/data/` → `/data` |
 | Uploads | `/Volume1/DockerAppData/dumbdropdocker/data/uploads/` |
 | Logs | `docker logs dumbdropdocker` (stdout/stderr) |
@@ -49,7 +49,11 @@ expire automatically**. There is no analytics, telemetry or advertising code.
 .
 ├── README.md                  this file
 ├── CHANGELOG.md               every published version and its review fixes
-├── PRIVACY.md                 privacy policy (also the package `help` target)
+├── PRIVACY.md                 privacy policy (linked from the package Help page)
+├── SECURITY.md                T1 scan record: CVEs, severity, reachability, follow-up
+├── docs/
+│   ├── index.md               public help page (GitHub Pages: moechz.github.io/dumbdrop)
+│   └── ROOT-PRIVILEGE.md      why the container starts as root and drops to 1000
 ├── NOTICE.md                  upstream licence, image digests, trademarks
 ├── LICENSE                    MIT licence for this packaging
 ├── LICENSE-GPL-3.0            upstream DumbDrop licence (GPL-3.0)
@@ -57,7 +61,7 @@ expire automatically**. There is no analytics, telemetry or advertising code.
 │                              port, volume, translations, licences)
 ├── src/
 │   ├── config.ini             TOS metadata template (@@VERSION@@/@@PLATFORM@@)
-│   ├── docker-compose.yml     one non-root service, fixed image tag
+│   ├── docker-compose.yml     one service (runs as uid 1000), fixed image tag
 │   ├── entrypoint.sh          start-up wrapper embedded into the compose file
 │   ├── dumbdropdocker.lang    23-language descriptions
 │   └── dumbdropdocker.svg     store icon
@@ -65,7 +69,8 @@ expire automatically**. There is no analytics, telemetry or advertising code.
 │   ├── build.sh               stage → verify → deterministic tar.gz + sha256
 │   └── build-dual.sh          build both architectures and run the official -c
 ├── test/
-│   └── install-and-verify.sh  on-device install / runtime verification
+│   ├── install-and-verify.sh  on-device install / runtime verification
+│   └── smoke.sh               functional probe: home page + upload round-trip
 ├── tools/
 │   └── verify.py              review-standards self-check (runs in build.sh)
 ├── TOSAppSelfTestingTool      official TerraMaster package checker
@@ -87,16 +92,24 @@ This version uses the official upstream image index instead:
 | `linux/amd64` | `sha256:9b4584d1cc4ee456aabd7271428f422dd349d9cc89e923ca42d22732e1cc93ad` |
 | `linux/arm64` | `sha256:43b9a29dda1f92fb6b5a92894acb158bb9250186720b872f873215ee204e7d88` |
 
+The two flavours differ in **file ownership**, which caused review item F2:
+`linux/amd64` ships `/usr/src/app` owned by `node:node`, `linux/arm64` ships it
+owned by `root:root`. Because DumbDrop rewrites `public/*.json` after start-up,
+the arm64 container exited 1 as uid 1000. The wrapper therefore repairs the
+ownership of the two writable paths and then drops to uid 1000; see
+[docs/ROOT-PRIVILEGE.md](docs/ROOT-PRIVILEGE.md).
+
 `scripts/build-dual.sh` produces both `<appid>_x86_64.tar.gz` and
 `<appid>_aarch64.tar.gz`; both are checked with the official
 `TOSAppSelfTestingTool -c`.
 
 ## Privacy
 
-The full policy is [PRIVACY.md](PRIVACY.md) and is linked from the package
-`help` field, so it opens from App Center:
+The full policy is [PRIVACY.md](PRIVACY.md). The package `help` field opens the
+rendered help page, which contains a privacy summary and links to the full
+policy:
 
-<https://github.com/Moechz/dumbdrop/blob/main/PRIVACY.md>
+<https://moechz.github.io/dumbdrop/>
 
 Short version: everything stays on your NAS under
 `/Volume1/DockerAppData/dumbdropdocker/`; there is no telemetry and no outbound
@@ -117,10 +130,10 @@ storage. Uploads do not expire automatically; delete them with
 
 ```bash
 # one architecture (defaults to tosapp.json platform)
-scripts/build.sh 2026.11.14-4 x86_64
+scripts/build.sh 2026.11.14-5 x86_64
 
 # both architectures + official package check
-bash scripts/build-dual.sh 2026.11.14-4
+bash scripts/build-dual.sh 2026.11.14-5
 
 # official checker on a single package
 ./TOSAppSelfTestingTool -c out/dumbdropdocker_x86_64.tar.gz
@@ -134,7 +147,8 @@ python3 ../stage.py . --timeout 300
 placeholders, embeds `src/entrypoint.sh` into the compose file (escaping every
 `$` as `$$`), removes CRLF/BOM/AppleDouble, runs `tools/verify.py` (archive
 layout, JSON validity, required fields, 14+ language coverage, version
-consistency, Docker-Hub-only image, fixed tag, port range, non-root user,
+consistency, Docker-Hub-only image, fixed tag, port range, non-root service
+(runtime uid 1000, or a documented root-init that drops to 1000),
 per-service healthcheck/TZ/restart, data path below the application data root,
 `/Volume*` wildcard ban, comment-free sequence blocks, `x-app-meta` position, no
 literal secrets, icon limits), then writes a deterministic `tar.gz` and its
@@ -163,14 +177,26 @@ literal secrets, icon limits), then writes a deterministic `tar.gz` and its
 - Uploaded content is stored as ordinary files and is never executed by the
   service.
 - The upstream image is over a year old and has no newer upstream release; the
-  high/critical CVE finding (T1) is retained with mitigations and tracked in
-  [CHANGELOG.md](CHANGELOG.md).
+  high/critical CVE finding (T1) is **not fixed**. The measured evidence, the
+  per-component reachability analysis, the compensating controls and the
+  follow-up plan are in [SECURITY.md](SECURITY.md).
 
-## Review remediation (2026.11.14-4)
+## Review remediation
+
+### 2026.11.14-5 (this version)
 
 | Code | Item | What changed |
 |---|---|---|
-| D18 / F2 | aarch64 container never starts (`exec format error`) | official multi-arch image pinned by commit; removed the 355 MB first-start copy; `HOME`/`UPLOAD_DIR` point at the data volume |
+| **P2** | `help` opened a code-browsing page | `help` now points at the rendered help page <https://moechz.github.io/dumbdrop/> (source: `docs/index.md`), covering usage, settings, data, backup, privacy and troubleshooting |
+| **F2** | aarch64 container restart-looped (`ExitCode=1`) | root cause was per-architecture ownership: the arm64 image ships `/usr/src/app` owned by root and DumbDrop rewrites `public/*.json` at start-up. The wrapper now repairs the writable paths and drops to uid 1000; `uploads/` is created as uid 1000. See [docs/ROOT-PRIVILEGE.md](docs/ROOT-PRIVILEGE.md) |
+| **T1** | high/critical CVEs | not fixed: no newer upstream build exists. [SECURITY.md](SECURITY.md) records the OSV scan, severity mapping, reachability and compensating controls |
+| — | store description truncated at `;` | all `.lang` strings rewritten without ASCII semicolons; the store description now renders in full |
+
+### 2026.11.14-4
+
+| Code | Item | What changed |
+|---|---|---|
+| D18 | aarch64 container never starts (`exec format error`) | official multi-arch image pinned by commit; removed the 355 MB first-start copy; `HOME`/`UPLOAD_DIR` point at the data volume |
 | C10 | repository/directory compliance | complete public repository with source, build scripts, tests, README and layout |
 | C3 | privacy policy missing | `PRIVACY.md` + `help` link in `config.ini`/`tosapp.json` |
 | C4 | privacy policy incomplete | retention, rights, security, third-party sharing and deletion channel sections |

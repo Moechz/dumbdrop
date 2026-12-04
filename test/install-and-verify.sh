@@ -118,12 +118,16 @@ for _ in $(seq 1 100); do
   sleep 3
 done
 [ "$hstat" = healthy ] && ok "healthcheck = healthy" || bad "healthcheck = ${hstat:-unknown}"
-uid=$("$DOCKER" exec "$APPID" id -u 2>/dev/null)
-case "$uid" in ''|*[!0-9]*) uid="";; esac
+# The service process uid is authoritative: a package may start its container as
+# root only to repair ownership and then drop privileges (docs/ROOT-PRIVILEGE.md),
+# in which case `docker exec id -u` reports 0 while PID 1 runs as 1000.
+pid=$("$DOCKER" inspect -f '{{.State.Pid}}' "$APPID" 2>/dev/null)
+uid=""
+[ -n "$pid" ] && [ "$pid" != "0" ] && uid=$(awk '/^Uid:/{print $2}' /proc/$pid/status 2>/dev/null)
 if [ -z "$uid" ]; then
-  # distroless images have no `id`; read the host view of the container's PID 1
-  pid=$("$DOCKER" inspect -f '{{.State.Pid}}' "$APPID" 2>/dev/null)
-  [ -n "$pid" ] && uid=$(awk '/^Uid:/{print $2}' /proc/$pid/status 2>/dev/null)
+  # distroless images have no shell; fall back to the container user
+  uid=$("$DOCKER" exec "$APPID" id -u 2>/dev/null)
+  case "$uid" in ''|*[!0-9]*) uid="";; esac
 fi
 [ "$uid" = "$UIDSPEC" ] && ok "runs as uid $UIDSPEC (non-root)" || bad "uid=$uid (expected $UIDSPEC)"
 ss -tln 2>/dev/null | grep -q ":${PORT} " && ok "web port ${PORT} listening" || bad "web port ${PORT} not listening"

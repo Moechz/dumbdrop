@@ -1,7 +1,7 @@
 # Privacy policy — DumbDrop for TerraMaster TOS (`dumbdropdocker`)
 
-**Last updated:** 2026-11-21
-**Applies to:** DumbDrop package version `2026.11.14-4` and later, published by
+**Last updated:** 2026-12-04
+**Applies to:** DumbDrop package version `2026.11.14-5` and later, published by
 Moechz in the TerraMaster App Center.
 **Upstream project:** <https://github.com/DumbWareio/DumbDrop>
 **Contact:** <https://github.com/Moechz/dumbdrop/issues>
@@ -141,8 +141,13 @@ in NAS snapshots or backups until those are rotated out under your own policy.
 
 ## 7. Security measures
 
-- The container runs as the non-root user `1000:1000`; it never runs
-  privileged, never mounts the Docker socket and does not use host networking.
+- The server process runs as the non-root user `1000`. The container starts
+  with the image default user for a few hundred milliseconds because the arm64
+  image ships its application tree owned by root and the app writes two manifest
+  files there at start-up; the wrapper repairs only those writable paths and
+  then drops to `1000` (capabilities limited to CHOWN/SETUID/SETGID,
+  `no-new-privileges`). It never runs privileged, never mounts the Docker socket
+  and does not use host networking. See `docs/ROOT-PRIVILEGE.md`.
 - The optional PIN is 4–10 digits, compared in constant time, and PIN
   verification is rate-limited (5 attempts per 15 minutes per client) with a
   temporary lockout. The PIN cookie is `HttpOnly` and `SameSite=Strict`.
@@ -189,7 +194,8 @@ repository <https://github.com/Moechz/dumbdrop>. Material changes are described
 in [`CHANGELOG.md`](CHANGELOG.md), and the current version is always available
 at:
 
-<https://github.com/Moechz/dumbdrop/blob/main/PRIVACY.md>
+<https://moechz.github.io/dumbdrop/> (help page, with a privacy summary) and
+<https://github.com/Moechz/dumbdrop/blob/main/PRIVACY.md> (this document).
 
-The package's `help` link points to this document, so it can be opened directly
-from App Center (C3/C4/C5).
+The package's `help` link opens the rendered help page, which links back to this
+policy, so both can be read from App Center without signing in (C3/C4/C5).

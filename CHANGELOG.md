@@ -2,6 +2,76 @@
 
 All notable user-visible changes to the DumbDrop TOS application package.
 
+## 2026.11.14-5 — 2026-12-04
+
+Remediation of the App Center listing review for `2026.11.14-4` (aarch64,
+`message-id <4ee3ccd3b94ca1486dc0ccb5aaa6899a@127.0.0.1>`). The CODE list in
+that mail named only **T1**, but the body carried two more blockers, **P2** (the
+`help` field pointed at a code-browsing page) and **F2** (the aarch64 container
+restart-looped). All three are addressed or documented here.
+
+### Fixed — F2: the aarch64 container restart-looped (`ExitCode=1`)
+
+- **Root cause:** the upstream OCI index does **not** ship identical file
+  ownership per architecture. The `linux/amd64` manifest has
+  `/usr/src/app` + `/usr/src/app/public` owned by `node:node`; the
+  `linux/arm64` layers have them owned by `0/0` (read from the registry layer
+  tarballs). DumbDrop rewrites `public/asset-manifest.json` and
+  `public/manifest.json` **after** the HTTP server starts
+  (`src/scripts/pwa-manifest-generator.js`), so as uid `1000` the arm64
+  container died with `EACCES` one moment after binding the port — exactly the
+  reviewer's "default root starts with HTTP 200, forced uid 1000 exits 1".
+- **Fix:** the container now starts with the image default user, the wrapper
+  takes ownership of `/usr/src/app/public` (only when uid 1000 cannot write it)
+  and of `/data` (only when the data folder is not writable by uid 1000), and
+  then `exec`s the server through `su node`, so **PID 1 runs as uid 1000**.
+  `cap_drop: ALL` plus exactly `CHOWN`/`SETUID`/`SETGID` and
+  `no-new-privileges:true`. Evidence and reasoning: `docs/ROOT-PRIVILEGE.md`.
+- `uploads/` is now created **as uid 1000**, so a first start can never leave a
+  root-owned uploads directory that makes the service listen but not store.
+
+### Fixed — P2: the help link opened a raw source-file view
+
+- `help` (in `config.ini` and `tosapp.json`) now points at the rendered GitHub
+  Pages help document <https://moechz.github.io/dumbdrop/>, which covers
+  install, usage, every setting, data location, backup/update/removal, privacy
+  and troubleshooting. The page source lives in `docs/index.md`; only the
+  packaging metadata changed, not the upstream image.
+
+### Fixed — T1: severity of the retained high/critical CVEs documented
+
+- The upstream project has no newer build (main HEAD is still the pinned
+  `ff8f813f…`, `dev` is older, no tags/releases, no newer commit tag on Docker
+  Hub), so the image is unchanged and **the finding is not fixed**.
+- New `SECURITY.md` records the full OSV scan (41 Alpine + 94 npm + 12 PyPI
+  installed packages, plus the 216 lockfile entries Trivy also reads), the 114
+  advisories (60 high/critical by CVSS 3.1/4.0, 7 critical), the mapping to the
+  reviewer's 89 high/critical, a per-component reachability analysis (multer not
+  mounted, proxy-addr disabled, Python only used by Apprise notifications,
+  body-parser/path-to-regexp denial-of-service only, zlib residual risk), the
+  compensating controls and the follow-up plan. No claim of a fix is made.
+
+### Fixed — store description was truncated at the first `;`
+
+- The platform parsed the `.lang` descriptions as INI and cut them at the ASCII
+  semicolon, so the store showed `"DumbDrop is a small … non-root container`
+  with a stray leading quote. All descriptions, release notes and `important`
+  strings were rewritten without ASCII `;` (Simplified and Traditional Chinese
+  keep full-width punctuation) and the metadata now renders in full.
+
+### Changed
+
+- Version `2026.11.14-4` → **`2026.11.14-5`** (upstream base unchanged).
+- Port stays **8162** (RUNBOOK §12: a port clash is not a defect).
+- Added `test/smoke.sh`: a functional probe (home page, PIN status API, a real
+  `init → chunk → list → delete` upload round-trip) used by `smoke.py`.
+- `stage.py` and `test/install-and-verify.sh` now verify the **running process
+  uid** instead of only `Config.User`, so a root entry step that drops to 1000
+  is accepted and a real root service is still rejected.
+- `tools/verify.py` accepts the documented `init_root` pattern (no `user:` pin,
+  `cap_drop: ALL`, only CHOWN/SETUID/SETGID, `no-new-privileges`,
+  `docs/ROOT-PRIVILEGE.md`) and GitHub Pages URLs for `help`.
+
 ## 2026.11.14-4 — 2026-11-21
 
 Remediation of the App Center listing review for `2026.11.14-3` (aarch64).

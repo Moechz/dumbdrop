@@ -15,13 +15,19 @@
 #           /Volume1/DockerAppData/dumbdropdocker/. The /Volume* wildcard is
 #           deliberately NOT used: the platform does not expand it.
 # TOS rules honoured: Docker Hub image with a fixed tag (never ':latest'),
-#           container_name == application id, restart: unless-stopped,
-#           non-root user, no privileged mode, no network_mode: host, no
-#           cap_add, explicit TZ, a healthcheck on the only service, and
-#           x-app-meta as the last block.
-# Wrapper : the image runs as root by default; the entrypoint below runs as
-#           uid 1000, prepares /data/uploads and a writable HOME, and then
-#           starts the unmodified application from the image tree.
+#           container_name == application id, restart: unless-stopped, no
+#           privileged mode, no network_mode: host, explicit TZ, a healthcheck
+#           on the only service, and x-app-meta as the last block.
+# User    : the service itself runs as the unprivileged uid 1000. The container
+#           has to *start* as the image default (root) because the linux/arm64
+#           flavour of the upstream image ships /usr/src/app owned by root and
+#           DumbDrop rewrites <app>/public/*.json at every start; as uid 1000
+#           that write fails with EACCES and the container restart-loops
+#           (review item F2). The wrapper below chowns the two writable paths
+#           and exec()s node through su as uid 1000, so PID 1 is the server and
+#           no long-lived process is root. Exactly three capabilities are kept
+#           (CHOWN, SETUID, SETGID) and no-new-privileges is set. Full evidence
+#           and reasoning: docs/ROOT-PRIVILEGE.md in the source repository.
 # Escaping: docker compose interpolates ${VAR}/$VAR in compose files, so any
 #           '$' meant for the shell is written '$$'.
 #
@@ -36,11 +42,18 @@ services:
     image: dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960
     container_name: dumbdropdocker
     restart: unless-stopped
-    user: "1000:1000"
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         @@ENTRYPOINT_SH@@
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "8162:3000"
     environment:
