@@ -2,6 +2,55 @@
 
 All notable user-visible changes to the DumbDrop TOS application package.
 
+## 2026.11.14-6 — 2026-12-14
+
+Remediation of the App Center listing review for `2026.11.14-5` (x86_64,
+`message-id <64f4606c618c306e4c0cc93ceece18cb@127.0.0.1>`). The CODE list in
+that mail was **empty**; the body carried exactly one finding:
+
+> Privilege (Root) / Application runs as root / **V1** / Application runs as
+> root / Apply for an exemption (see Option 1 below).
+
+The body also recorded that **no App Center self-test record** was found for
+that version. This release fixes the x86_64 finding by removing root entirely
+from the amd64 package and does not reintroduce the arm64 crash.
+
+### Fixed — V1: the x86_64 package ran as root
+
+- **Root cause:** `2026.11.14-5` used one compose file for both architectures.
+  It started with the image default user (root), repaired ownership and then
+  dropped to uid `1000` — the F2 fix for arm64. The amd64 package shared that
+  root start-up even though it does not need it, so the reviewer recorded V1.
+- **Fix (x86_64 only):** the amd64 package now pins `user: "1000:1000"` from the
+  first instruction, keeps `cap_drop: ALL`, `no-new-privileges:true`, and uses
+  `command: ["node", "src/server.js"]` with **no entrypoint wrapper, no
+  `cap_add`, no `chown`, no `su` and no root step**. The amd64 image already
+  ships `/usr/src/app` and `public/` owned by `node:node` (uid 1000), and the
+  official installer chowns the bind-mount source to the container user, so the
+  service writes `/data` and `public/*.json` directly as uid 1000.
+- **aarch64 stays working, not regressed:** the arm64 image still ships the same
+  tree owned by `0/0`. Pinning uid 1000 there reproduces the documented F2
+  restart loop (`EACCES` on `public/asset-manifest.json`). The aarch64 package
+  therefore keeps the narrow root-init wrapper: it `chown`s two paths, then
+  `exec`s node as uid `1000`, with only `CHOWN`/`SETUID`/`SETGID` and
+  `no-new-privileges`. Evidence and the V1 exemption material are in
+  `docs/ROOT-PRIVILEGE.md` and `docs/EXEMPTION-V1-aarch64.md`.
+- **Build:** `scripts/build.sh` now selects `src/docker-compose.yml` for x86_64
+  and `src/docker-compose-aarch64.yml` for aarch64, so the two models cannot
+  leak into each other. `tosapp.json` records `mode: plain` / `init_root: false`
+  for the canonical x86_64 build and `mode: wrapper` / `init_root: true` while
+  building aarch64.
+
+### Changed
+
+- Version `2026.11.14-5` → **`2026.11.14-6`** (upstream base and image unchanged,
+  still `dumbwareio/dumbdrop:sha-ff8f813f…`).
+- Port stays **8162** (RUNBOOK §12: a port clash is not a defect).
+- `help` stays the rendered GitHub Pages page <https://moechz.github.io/dumbdrop/>
+  (no blob/tree/raw URL); the page now describes the per-architecture runtime.
+- No T1 item was raised in this review; `SECURITY.md` and its evidence are
+  unchanged.
+
 ## 2026.11.14-5 — 2026-12-04
 
 Remediation of the App Center listing review for `2026.11.14-4` (aarch64,

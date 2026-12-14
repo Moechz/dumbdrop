@@ -27,10 +27,11 @@ MIT-licensed. It is **GPL-3.0**; the packaging has been corrected accordingly.
 | `linux/amd64` manifest | `sha256:9b4584d1cc4ee456aabd7271428f422dd349d9cc89e923ca42d22732e1cc93ad` |
 | `linux/arm64` manifest | `sha256:43b9a29dda1f92fb6b5a92894acb158bb9250186720b872f873215ee204e7d88` |
 
-The image is used **unmodified**; the package only supplies a compose file, a
-small start-up wrapper and the App Center metadata. The same commit-pinned,
-multi-architecture image is used on both x86_64 and aarch64, so neither
-architecture runs an emulated or architecture-specific fork.
+The image is used **unmodified**; the package only supplies a compose file,
+the App Center metadata and, for the aarch64 package only, a small start-up
+wrapper. The same commit-pinned, multi-architecture image is used on both
+x86_64 and aarch64, so neither architecture runs an emulated or
+architecture-specific fork.
 
 The image contains, among others:
 

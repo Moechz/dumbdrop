@@ -1,5 +1,5 @@
 # ===========================================================================
-# DumbDrop for TerraMaster TOS 7 (Docker application)
+# DumbDrop for TerraMaster TOS 7 (Docker application) - linux/amd64 package
 # ===========================================================================
 # Upstream image : dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960
 #                  (Docker Hub, official multi-arch image, used unmodified)
@@ -18,18 +18,17 @@
 #           container_name == application id, restart: unless-stopped, no
 #           privileged mode, no network_mode: host, explicit TZ, a healthcheck
 #           on the only service, and x-app-meta as the last block.
-# User    : the service itself runs as the unprivileged uid 1000. The container
-#           has to *start* as the image default (root) because the linux/arm64
-#           flavour of the upstream image ships /usr/src/app owned by root and
-#           DumbDrop rewrites <app>/public/*.json at every start; as uid 1000
-#           that write fails with EACCES and the container restart-loops
-#           (review item F2). The wrapper below chowns the two writable paths
-#           and exec()s node through su as uid 1000, so PID 1 is the server and
-#           no long-lived process is root. Exactly three capabilities are kept
-#           (CHOWN, SETUID, SETGID) and no-new-privileges is set. Full evidence
-#           and reasoning: docs/ROOT-PRIVILEGE.md in the source repository.
-# Escaping: docker compose interpolates ${VAR}/$VAR in compose files, so any
-#           '$' meant for the shell is written '$$'.
+# User    : this amd64 package runs the service as the unprivileged uid 1000
+#           from its first instruction. The linux/amd64 flavour of the upstream
+#           image ships /usr/src/app and public/ owned by node:node (uid 1000),
+#           and the official TOS installer chowns the bind-mount source to the
+#           container user, so no root start-up step and no capability is
+#           needed. The linux/arm64 flavour is different - it ships the same
+#           tree owned by root - and is packaged separately with a documented
+#           root-init wrapper (src/docker-compose-aarch64.yml and
+#           docs/ROOT-PRIVILEGE.md). Do not copy this file into the aarch64
+#           build: uid 1000 cannot write public/*.json there and the container
+#           restart-loops (review item F2, reproduced).
 #
 # NOTE for maintainers: never place a comment line directly in front of a
 # "- value" sequence item (ports, volumes, ...). The official
@@ -42,16 +41,10 @@ services:
     image: dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960
     container_name: dumbdropdocker
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        @@ENTRYPOINT_SH@@
+    user: "1000:1000"
+    command: ["node", "src/server.js"]
     cap_drop:
       - ALL
-    cap_add:
-      - CHOWN
-      - SETUID
-      - SETGID
     security_opt:
       - no-new-privileges:true
     ports:

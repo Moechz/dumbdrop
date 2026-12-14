@@ -141,13 +141,15 @@ in NAS snapshots or backups until those are rotated out under your own policy.
 
 ## 7. Security measures
 
-- The server process runs as the non-root user `1000`. The container starts
-  with the image default user for a few hundred milliseconds because the arm64
-  image ships its application tree owned by root and the app writes two manifest
-  files there at start-up; the wrapper repairs only those writable paths and
-  then drops to `1000` (capabilities limited to CHOWN/SETUID/SETGID,
-  `no-new-privileges`). It never runs privileged, never mounts the Docker socket
-  and does not use host networking. See `docs/ROOT-PRIVILEGE.md`.
+- The server process runs as the non-root user `1000`. The **x86_64** package
+  never starts as root (`user: 1000:1000`, all capabilities dropped). The
+  **aarch64** package starts with the image default user for a few hundred
+  milliseconds because the arm64 image ships its application tree owned by root
+  and the app writes two manifest files there at start-up; the wrapper repairs
+  only those writable paths and then drops to `1000` (capabilities limited to
+  CHOWN/SETUID/SETGID, `no-new-privileges`). It never runs privileged, never
+  mounts the Docker socket and does not use host networking. See
+  `docs/ROOT-PRIVILEGE.md`.
 - The optional PIN is 4–10 digits, compared in constant time, and PIN
   verification is rate-limited (5 attempts per 15 minutes per client) with a
   temporary lockout. The PIN cookie is `HttpOnly` and `SameSite=Strict`.

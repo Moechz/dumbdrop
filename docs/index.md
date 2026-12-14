@@ -113,10 +113,11 @@ Short version — the full policy is
 - Uploaded files are stored as ordinary files and are never executed by the
   service.
 - The server process runs as the unprivileged user `1000` inside the container.
-  The container starts as root for a moment because the arm64 image ships its
-  application tree owned by root and DumbDrop regenerates two manifest files
-  there at start-up; the wrapper takes ownership of exactly the writable paths
-  and then drops to `1000`. See
+  The **x86_64** package never starts as root at all (`user: 1000:1000`,
+  `cap_drop: ALL`). The **aarch64** package starts as root for a moment because
+  the arm64 image ships its application tree owned by root and DumbDrop
+  regenerates two manifest files there at start-up; the wrapper takes ownership
+  of exactly the writable paths and then drops to `1000`. See
   [ROOT-PRIVILEGE.md](https://github.com/Moechz/dumbdrop/blob/main/docs/ROOT-PRIVILEGE.md).
 
 ## Troubleshooting

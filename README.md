@@ -26,7 +26,7 @@ the isolated staging test.
 |---|---|
 | Container image | `dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960` — the **official multi-arch upstream image**, pinned by commit, used unmodified (`linux/amd64` + `linux/arm64`) |
 | Open | `http://<NAS-IP>:8162/` (container port 3000) |
-| Runs as | the wrapper starts as the image default user, fixes ownership of the writable paths and `exec`s the server as **uid 1000** (`docker top` shows the node process as uid 1000, not root) — see [docs/ROOT-PRIVILEGE.md](docs/ROOT-PRIVILEGE.md) |
+| Runs as | **x86_64: fully non-root** — `user: "1000:1000"` from the first instruction, `cap_drop: ALL`, `no-new-privileges`, no root step. **aarch64: root start-up only to repair the root-owned image tree, then `exec`s the server as uid 1000** (`docker top` shows the node process as uid 1000, not root) — see [docs/ROOT-PRIVILEGE.md](docs/ROOT-PRIVILEGE.md) |
 | Persistent data | `/Volume1/DockerAppData/dumbdropdocker/data/` → `/data` |
 | Uploads | `/Volume1/DockerAppData/dumbdropdocker/data/uploads/` |
 | Logs | `docker logs dumbdropdocker` (stdout/stderr) |
@@ -53,7 +53,8 @@ expire automatically**. There is no analytics, telemetry or advertising code.
 ├── SECURITY.md                T1 scan record: CVEs, severity, reachability, follow-up
 ├── docs/
 │   ├── index.md               public help page (GitHub Pages: moechz.github.io/dumbdrop)
-│   └── ROOT-PRIVILEGE.md      why the container starts as root and drops to 1000
+│   ├── ROOT-PRIVILEGE.md      why aarch64 needs a root start-up (x86_64 does not)
+│   └── EXEMPTION-V1-aarch64.md  V1 exemption application material for the aarch64 build
 ├── NOTICE.md                  upstream licence, image digests, trademarks
 ├── LICENSE                    MIT licence for this packaging
 ├── LICENSE-GPL-3.0            upstream DumbDrop licence (GPL-3.0)
@@ -61,8 +62,9 @@ expire automatically**. There is no analytics, telemetry or advertising code.
 │                              port, volume, translations, licences)
 ├── src/
 │   ├── config.ini             TOS metadata template (@@VERSION@@/@@PLATFORM@@)
-│   ├── docker-compose.yml     one service (runs as uid 1000), fixed image tag
-│   ├── entrypoint.sh          start-up wrapper embedded into the compose file
+│   ├── docker-compose.yml     x86_64: fully non-root, fixed image tag
+│   ├── docker-compose-aarch64.yml  aarch64: root-init wrapper, then uid 1000
+│   ├── entrypoint.sh          aarch64 start-up wrapper embedded into its compose
 │   ├── dumbdropdocker.lang    23-language descriptions
 │   └── dumbdropdocker.svg     store icon
 ├── scripts/
@@ -99,6 +101,14 @@ the arm64 container exited 1 as uid 1000. The wrapper therefore repairs the
 ownership of the two writable paths and then drops to uid 1000; see
 [docs/ROOT-PRIVILEGE.md](docs/ROOT-PRIVILEGE.md).
 
+This difference is also why the two packages do **not** share one compose file:
+
+- `src/docker-compose.yml` → x86_64: `user: "1000:1000"`, no wrapper, no root
+  (the amd64 tree is already writable by uid 1000);
+- `src/docker-compose-aarch64.yml` → aarch64: root only for the `chown`, then
+  `exec su node` so the service runs as uid 1000. Pinning `user: 1000:1000`
+  here would reproduce the F2 crash.
+
 `scripts/build-dual.sh` produces both `<appid>_x86_64.tar.gz` and
 `<appid>_aarch64.tar.gz`; both are checked with the official
 `TOSAppSelfTestingTool -c`.
@@ -130,10 +140,10 @@ storage. Uploads do not expire automatically; delete them with
 
 ```bash
 # one architecture (defaults to tosapp.json platform)
-scripts/build.sh 2026.11.14-5 x86_64
+scripts/build.sh 2026.11.14-6 x86_64
 
 # both architectures + official package check
-bash scripts/build-dual.sh 2026.11.14-5
+bash scripts/build-dual.sh 2026.11.14-6
 
 # official checker on a single package
 ./TOSAppSelfTestingTool -c out/dumbdropdocker_x86_64.tar.gz
@@ -144,15 +154,15 @@ python3 ../stage.py . --timeout 300
 ```
 
 `build.sh` stages the four files, substitutes the version/platform
-placeholders, embeds `src/entrypoint.sh` into the compose file (escaping every
-`$` as `$$`), removes CRLF/BOM/AppleDouble, runs `tools/verify.py` (archive
-layout, JSON validity, required fields, 14+ language coverage, version
-consistency, Docker-Hub-only image, fixed tag, port range, non-root service
-(runtime uid 1000, or a documented root-init that drops to 1000),
-per-service healthcheck/TZ/restart, data path below the application data root,
-`/Volume*` wildcard ban, comment-free sequence blocks, `x-app-meta` position, no
-literal secrets, icon limits), then writes a deterministic `tar.gz` and its
-`sha256`.
+placeholders, selects the per-architecture compose template and — only for the
+aarch64 build — embeds `src/entrypoint.sh` into it (escaping every `$` as `$$`),
+removes CRLF/BOM/AppleDouble, runs `tools/verify.py` (archive layout, JSON
+validity, required fields, 14+ language coverage, version consistency,
+Docker-Hub-only image, fixed tag, port range, non-root service (runtime uid
+1000, or a documented root-init that drops to 1000), per-service
+healthcheck/TZ/restart, data path below the application data root, `/Volume*`
+wildcard ban, comment-free sequence blocks, `x-app-meta` position, no literal
+secrets, icon limits), then writes a deterministic `tar.gz` and its `sha256`.
 
 ## Install, upgrade and removal
 
@@ -183,7 +193,14 @@ literal secrets, icon limits), then writes a deterministic `tar.gz` and its
 
 ## Review remediation
 
-### 2026.11.14-5 (this version)
+### 2026.11.14-6 (this version)
+
+| Code | Item | What changed |
+|---|---|---|
+| **V1** | application runs as root | x86_64 package now runs fully non-root: `user: "1000:1000"` from the first instruction, `cap_drop: ALL`, `no-new-privileges`, no wrapper and no root step. The aarch64 package keeps the documented root-init wrapper only because its image tree is root-owned; the service still runs as uid 1000 and the technical justification plus exemption material are in [docs/ROOT-PRIVILEGE.md](docs/ROOT-PRIVILEGE.md) and [docs/EXEMPTION-V1-aarch64.md](docs/EXEMPTION-V1-aarch64.md) |
+| — | no App Center self-test record | the review had only the package self-test; the package now ships two architecture-specific compose files so the x86_64 install test exercises the real non-root configuration |
+
+### 2026.11.14-5
 
 | Code | Item | What changed |
 |---|---|---|

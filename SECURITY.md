@@ -145,9 +145,10 @@ actually execute:
   Node HTTP parser handles compression only for request bodies with
   `Content-Encoding`, and `express.json()` caps that body at 100 kB. A local
   process in the container could still trigger it, so it stays a residual risk.
-- **`busybox`** is used by the healthcheck (`wget`) and the wrapper shell only,
-  with fixed arguments; the flagged issue (CVE-2026-140044) needs a crafted
-  invocation of a busybox applet that this package never performs.
+- **`busybox`** is used by the healthcheck (`wget`) and, in the aarch64 package
+  only, by the wrapper shell, with fixed arguments; the flagged issue
+  (CVE-2026-140044) needs a crafted invocation of a busybox applet that this
+  package never performs.
 
 ## 6. Compensating controls (already in this package)
 
