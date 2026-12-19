@@ -11,6 +11,19 @@ Node, Python or Alpine packages inside it. What follows is the measured
 evidence, a reachability analysis and the compensating controls, so the risk is
 documented rather than silently carried.
 
+## 0. This review (2026-12-19)
+
+The 2026-12-18 x86_64 review raised **T1 again** against the same pinned image
+(`dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960`). A fresh
+check on 2026-12-19 found the same upstream state: `main` HEAD is still
+`ff8f813f493e89c7da056e7a3101ce2ef48e3960` (2025-11-10), there are no tags or
+releases, and the Docker Hub commit tag / `latest` still resolve to the same OCI
+index. An OSV inventory re-query on 2026-12-19 returned 121 unique advisories
+(up from 114 on 2026-12-04 because the database grows); the image digest is
+unchanged. The detailed high/critical breakdown in §3 is the 2026-12-04 score;
+no newer image is available to upgrade to. **T1 remains open and is not claimed
+as fixed.**
+
 ## 1. Is there a newer upstream build? (checked first)
 
 | Source | Result |
@@ -145,16 +158,17 @@ actually execute:
   Node HTTP parser handles compression only for request bodies with
   `Content-Encoding`, and `express.json()` caps that body at 100 kB. A local
   process in the container could still trigger it, so it stays a residual risk.
-- **`busybox`** is used by the healthcheck (`wget`) and, in the aarch64 package
-  only, by the wrapper shell, with fixed arguments; the flagged issue
-  (CVE-2026-140044) needs a crafted invocation of a busybox applet that this
-  package never performs.
+- **`busybox`** is used by the healthcheck (`wget`) and by the non-root wrapper
+  shell, with fixed arguments; the flagged issue (CVE-2026-140044) needs a
+  crafted invocation of a busybox applet that this package never performs.
 
 ## 6. Compensating controls (already in this package)
 
-- Runs as the unprivileged uid `1000`; the root entry step drops privileges and
-  keeps only `CHOWN`/`SETUID`/`SETGID` with `cap_drop: ALL` and
-  `no-new-privileges` (see `docs/ROOT-PRIVILEGE.md`).
+- Runs as the unprivileged uid `1000` on both architectures, with
+  `cap_drop: ALL` and `no-new-privileges`; there is no root entry step, no
+  `cap_add`, no `chown` and no `su`. The arm64 root-owned application tree is
+  handled by copying the small `public/` directory to a writable temporary run
+  tree (see `docs/NON-ROOT.md`).
 - No `network_mode: host`, no Docker socket, one published port, plain HTTP on
   the LAN — do not expose it to the internet (documented in README/help page).
 - Optional `DUMBDROP_PIN` (4–10 digits) gates every upload/list/download/delete

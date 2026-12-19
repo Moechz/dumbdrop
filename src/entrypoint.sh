@@ -1,52 +1,68 @@
 #!/bin/sh
 # ===========================================================================
-# TOS wrapper for DumbDrop - ownership fix, then drop to the application user.
+# TOS wrapper for DumbDrop - fully non-root on both architectures.
 # ===========================================================================
-# The upstream image is used unmodified. What it is NOT is identical across
-# architectures: the linux/amd64 manifest ships /usr/src/app owned by node:node,
-# the linux/arm64 manifest ships the same tree owned by root:root (verified from
-# the registry layer tarballs - see docs/ROOT-PRIVILEGE.md).
+# The upstream image is used unmodified. Its application tree is NOT ownership
+# identical per architecture: linux/amd64 ships /usr/src/app owned by node:node,
+# linux/arm64 ships the same tree owned by root:root. DumbDrop regenerates
+# public/asset-manifest.json and public/manifest.json after the HTTP server
+# starts (src/scripts/pwa-manifest-generator.js). A non-root process cannot
+# write into a root-owned public/ and cannot chown it (chown needs CAP_CHOWN,
+# and a container started as uid 1000 has no effective capabilities).
 #
-# DumbDrop regenerates asset-manifest.json and manifest.json inside
-# <app>/public on every start, *after* the HTTP server starts listening
-# (src/scripts/pwa-manifest-generator.js). As uid 1000 that write fails with
-# EACCES on aarch64, node exits 1 and the container restarts in a loop - the
-# review item F2 ("default root starts with HTTP 200, forced uid 1000 exits 1").
+# Instead of starting as root just to chown, this wrapper builds a tiny
+# writable run tree under /tmp and keeps the image tree read-only:
+#   - public/ is copied (about 112 KB) so the manifests can be rewritten as
+#     uid 1000;
+#   - src/, node_modules/ and package.json are symlinks to the image tree;
+#   - node runs with --preserve-symlinks and --preserve-symlinks-main, so
+#     __dirname stays under /tmp/dumbdrop and ../public resolves to the
+#     writable copy instead of /usr/src/app/public.
+# No root, no chown, no capabilities; PID 1 is node as uid 1000.
 #
-# So the container starts with the image default user only long enough to take
-# ownership of the two writable paths, then exec()s the server as uid 1000.
-# The compose service keeps cap_drop: ALL plus exactly CHOWN/SETUID/SETGID (the
-# capabilities chown and su need) and no-new-privileges. No long-lived process
-# runs as root - see docs/ROOT-PRIVILEGE.md.
-#
-# DumbDrop only needs writable paths on the persistent volume:
-#   /data/uploads   uploaded files and the .metadata/ upload-session folder
-#   /data           HOME for node/npm and for optional Apprise state
+# Uploads are on /data/uploads. The package points that mount at a fresh host
+# directory (data-v2) so a pre-existing root-owned uploads/ from an older
+# root-based release cannot make the non-root service fail with EACCES. If the
+# old data folder is mounted at /legacy, readable uploads are migrated once
+# when the new uploads directory is still empty.
 # ===========================================================================
 set -eu
+umask 077
 
-APP_UID=1000
-APP_GID=1000
+APP=/usr/src/app
+SHIM=/tmp/dumbdrop
+UPLOADS=/data/uploads
+LEGACY=/legacy/uploads
+MARKER="$UPLOADS/.legacy-migrated"
 
-# 1. The application tree must be writable by the application user. Ask the
-#    target user, not root: with cap_drop ALL, root's own access() check no
-#    longer implies "everybody can write".
-if ! su node -s /bin/sh -c 'test -w /usr/src/app/public' 2>/dev/null; then
-  echo "dumbdrop: /usr/src/app/public is not writable by uid ${APP_UID} - correcting ownership" >&2
-  chown "${APP_UID}:${APP_GID}" /usr/src/app/public
+# 1. Writable run tree: copy only public/; link the read-only code.
+mkdir -p "$SHIM"
+rm -rf "$SHIM/public" "$SHIM/src" "$SHIM/node_modules" "$SHIM/package.json"
+cp -R "$APP/public" "$SHIM/public"
+ln -s "$APP/src" "$SHIM/src"
+ln -s "$APP/node_modules" "$SHIM/node_modules"
+ln -s "$APP/package.json" "$SHIM/package.json"
+
+# 2. Fresh uploads directory. The package mounts data-v2 here, so this works
+#    even if the old data/ was owned by root.
+mkdir -p "$UPLOADS"
+
+# 3. One-time, best-effort copy of uploads from the old data folder. This is
+#    a read-only mount; failures are logged and do not prevent start-up.
+if [ ! -e "$MARKER" ]; then
+  if [ -d "$LEGACY" ]; then
+    if [ -z "$(find "$UPLOADS" -mindepth 1 -maxdepth 1 ! -name '.legacy-migrated' -print -quit)" ]; then
+      echo "dumbdrop: migrating legacy uploads from $LEGACY" >&2
+      cp -R "$LEGACY/." "$UPLOADS/" 2>/dev/null || \
+        echo "dumbdrop: WARNING: legacy upload migration was incomplete" >&2
+    else
+      echo "dumbdrop: $UPLOADS is not empty - skipping legacy upload migration" >&2
+    fi
+  fi
+  : > "$MARKER"
 fi
 
-# 2. The data volume may have been created by an older (root) install. Create
-#    uploads/ as the application user, never as root: a root-owned uploads/
-#    would leave the service able to listen but unable to store anything.
-if ! su node -s /bin/sh -c 'mkdir -p /data/uploads' 2>/dev/null; then
-  echo "dumbdrop: /data is not writable by uid ${APP_UID} - correcting ownership" >&2
-  chown -R "${APP_UID}:${APP_GID}" /data
-  su node -s /bin/sh -c 'mkdir -p /data/uploads'
-fi
-
-# 3. Start the unmodified application as the unprivileged application user.
-#    `su` exec()s, so PID 1 is node itself and SIGTERM reaches the graceful
-#    shutdown handler in src/server.js directly.
-exec su node -s /bin/sh -c \
-  'cd /usr/src/app && HOME=/data UPLOAD_DIR=/data/uploads exec node src/server.js'
+# 4. Start the unmodified application as the unprivileged user. The main
+#    module is run from the writable shim so the manifest writes succeed.
+cd "$SHIM"
+exec node --preserve-symlinks --preserve-symlinks-main src/server.js

@@ -53,6 +53,9 @@ SOCK=/var/run/docker.sock
 SOCK_BEFORE=""
 [ "$SOCKET_EXC" = yes ] && SOCK_BEFORE=$(stat -c '%u:%g:%a' "$SOCK" 2>/dev/null)
 APP_VOLS=$(j "'|'.join(v['host']+':'+v['container'] for v in d['volumes'] if v['host'].startswith('/Volume1/DockerAppData/'))")
+# Volumes declared read_only in tosapp.json are migration sources, not live
+# storage: only their existence is relevant, the app never writes to them.
+RO_VOLS=$(j "'|'.join(v['host'] for v in d['volumes'] if v.get('read_only') or v.get('ro'))")
 
 PASS=0; FAIL=0
 ok()        { echo "  [ OK ] $*"; PASS=$((PASS+1)); }
@@ -118,9 +121,8 @@ for _ in $(seq 1 100); do
   sleep 3
 done
 [ "$hstat" = healthy ] && ok "healthcheck = healthy" || bad "healthcheck = ${hstat:-unknown}"
-# The service process uid is authoritative: a package may start its container as
-# root only to repair ownership and then drop privileges (docs/ROOT-PRIVILEGE.md),
-# in which case `docker exec id -u` reports 0 while PID 1 runs as 1000.
+# The service process uid is authoritative: a wrapper may start and then drop
+# privileges, so `docker exec id -u` can differ from the real PID 1 user.
 pid=$("$DOCKER" inspect -f '{{.State.Pid}}' "$APPID" 2>/dev/null)
 uid=""
 [ -n "$pid" ] && [ "$pid" != "0" ] && uid=$(awk '/^Uid:/{print $2}' /proc/$pid/status 2>/dev/null)
@@ -197,6 +199,9 @@ for pair in "${_av[@]}"; do
   [ -n "$pair" ] || continue
   vh="${pair%%:*}"; vc="${pair##*:}"
   [ "$vh" = "$VOL0" ] && continue
+  case "|$RO_VOLS|" in
+    *"|$vh|"*) info_note "read-only volume $vh -> $vc (migration source, not write-tested)"; continue ;;
+  esac
   o=$(stat -c '%u' "$vh" 2>/dev/null)
   [ "$o" = "$UIDSPEC" ] && ok "volume $vh owned by uid $UIDSPEC" \
     || bad "volume $vh owner uid=$o (expected $UIDSPEC)"

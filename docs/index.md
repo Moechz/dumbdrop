@@ -18,10 +18,10 @@ This page is the end-user help document for the package and the target of the
 
 1. Open **App Center**, search for **DumbDrop** and choose **Install**.
    DockerEngine is installed automatically when it is missing.
-2. The package creates `/Volume1/DockerAppData/dumbdropdocker/data/` with an
-   `uploads/` folder below it. Uploads, upload metadata and the optional PIN
-   cookie live there and survive restarts, updates and reinstalls (choose
-   "keep data" when uninstalling).
+2. The package uses `/Volume1/DockerAppData/dumbdropdocker/data-v2/` with an
+   `uploads/` folder below it. Uploads and upload metadata live there and
+   survive restarts, updates and reinstalls (choose "keep data" when
+   uninstalling). The previous `data/` folder is read and migrated once.
 3. Open `http://<NAS-IP>:8162/` — the App Center entry ("Open") does the same.
 
 ## Use
@@ -66,8 +66,8 @@ change them, otherwise uploads stop being persisted in the data folder.
 | | |
 |---|---|
 | Web UI | `http://<NAS-IP>:8162/` → container port `3000/tcp` |
-| Data | `/Volume1/DockerAppData/dumbdropdocker/data/` → `/data` |
-| Uploads | `/Volume1/DockerAppData/dumbdropdocker/data/uploads/` |
+| Data | `/Volume1/DockerAppData/dumbdropdocker/data-v2/` → `/data` |
+| Uploads | `/Volume1/DockerAppData/dumbdropdocker/data-v2/uploads/` |
 | Logs | `docker logs dumbdropdocker` |
 
 Uploads do **not** expire automatically. Delete them through the optional file
@@ -75,8 +75,9 @@ list, in **File Manager**, or by uninstalling with data removal.
 
 ## Backup, update and removal
 
-- **Backup**: copy `/Volume1/DockerAppData/dumbdropdocker/data/` (or snapshot it
-  with the NAS backup tools). Nothing else is needed.
+- **Backup**: copy `/Volume1/DockerAppData/dumbdropdocker/data-v2/` (or snapshot
+  the whole `/Volume1/DockerAppData/dumbdropdocker/` folder). The old `data/`
+  folder is only used once for migration.
 - **Update**: TOS installs a new version as a fresh container. Keep the data
   folder during the uninstall/reinstall; it is reused automatically.
 - **Remove**: uninstall the application. Check "delete data" to remove the
@@ -89,7 +90,7 @@ Short version — the full policy is
 [PRIVACY.md](https://github.com/Moechz/dumbdrop/blob/main/PRIVACY.md):
 
 - **Stored on your NAS only**: uploaded files and their metadata under
-  `/Volume1/DockerAppData/dumbdropdocker/data/`, plus container logs on the
+  `/Volume1/DockerAppData/dumbdropdocker/data-v2/`, plus container logs on the
   Docker data volume. The PIN cookie is stored in your browser.
 - **No account, no analytics, no telemetry.** The application does not contact
   the internet by default.
@@ -112,23 +113,23 @@ Short version — the full policy is
   `SHOW_FILE_LIST=true` they can also list, download and delete files.
 - Uploaded files are stored as ordinary files and are never executed by the
   service.
-- The server process runs as the unprivileged user `1000` inside the container.
-  The **x86_64** package never starts as root at all (`user: 1000:1000`,
-  `cap_drop: ALL`). The **aarch64** package starts as root for a moment because
-  the arm64 image ships its application tree owned by root and DumbDrop
-  regenerates two manifest files there at start-up; the wrapper takes ownership
-  of exactly the writable paths and then drops to `1000`. See
-  [ROOT-PRIVILEGE.md](https://github.com/Moechz/dumbdrop/blob/main/docs/ROOT-PRIVILEGE.md).
+- The server process runs as the unprivileged user `1000` inside the container
+  on both architectures (`user: 1000:1000`, `cap_drop: ALL`,
+  `no-new-privileges`, no `cap_add`). The arm64 image ships its application
+  tree owned by root and DumbDrop regenerates two manifest files there at
+  start-up; the wrapper copies the small `public/` directory to a writable
+  temporary run tree instead of chowning the image. See
+  [NON-ROOT.md](https://github.com/Moechz/dumbdrop/blob/main/docs/NON-ROOT.md).
 
 ## Troubleshooting
 
 | Symptom | What to do |
 |---|---|
 | Page does not open | Check that the container is running: `docker ps -a \| grep dumbdrop`. Check the port: `ss -tln \| grep 8162`. |
-| Container restarts | `docker logs dumbdropdocker` — the first lines name the failing path. A data folder owned by another user is fixed automatically at start-up. |
+| Container restarts | `docker logs dumbdropdocker` — the first lines name the failing path. Uploads use a fresh `data-v2` directory, so a root-owned old `data/` folder cannot break start-up. |
 | Uploads fail with 413 | The file is larger than `MAX_FILE_SIZE`; raise it (in MB) and restart the app. |
 | PIN forgotten | Change or remove `DUMBDROP_PIN` in the application settings and restart. |
-| Files seem gone after an update | Make sure the data folder was kept during uninstall; uploads live in `/Volume1/DockerAppData/dumbdropdocker/data/uploads/`. |
+| Files seem gone after an update | Make sure the data folder was kept during uninstall; uploads live in `/Volume1/DockerAppData/dumbdropdocker/data-v2/uploads/`. The old `data/uploads/` folder is migrated at first start. |
 
 ## Support
 

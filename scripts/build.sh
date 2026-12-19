@@ -32,25 +32,17 @@ case "$VERSION" in
   *-0|*-0[0-9]*) echo "FATAL: packaging iteration must not be zero padded (got '$VERSION')"; exit 1 ;;
 esac
 
-# --- per-architecture packaging model --------------------------------------
-# The upstream OCI index is NOT identical per architecture: linux/amd64 ships
-# /usr/src/app (and public/) owned by node:node, linux/arm64 ships the same
+# --- one packaging model for both architectures ----------------------------
+# The upstream OCI index is NOT ownership-identical per architecture: linux/amd64
+# ships /usr/src/app (and public/) owned by node:node, linux/arm64 ships the same
 # tree owned by root. DumbDrop rewrites public/*.json after the HTTP server
-# starts, so:
-#   x86_64  -> no root is needed at all: pin user 1000, no wrapper.
-#   aarch64 -> a root start-up step is required to chown the tree, then the
-#              wrapper drops to uid 1000 (docs/ROOT-PRIVILEGE.md).
-# Keep the two compose files separate so the arm64-only workaround can never
-# leak into the amd64 package (it would break it) and vice versa.
-if [ "$PLATFORM" = "aarch64" ]; then
-  COMPOSE_SRC="$SRC/docker-compose-aarch64.yml"
-  SPEC_MODE="wrapper"
-  SPEC_INIT_ROOT="true"
-else
-  COMPOSE_SRC="$SRC/docker-compose.yml"
-  SPEC_MODE="plain"
-  SPEC_INIT_ROOT="false"
-fi
+# starts. Both packages use the same non-root wrapper: it copies the 112 KB
+# public/ directory into a writable run tree under /tmp and runs node from
+# there, so no chown and no root step is needed on either architecture. The
+# wrapper also handles the fresh uploads mount and one-time legacy migration.
+COMPOSE_SRC="$SRC/docker-compose.yml"
+SPEC_MODE="wrapper"
+SPEC_INIT_ROOT="false"
 [ -f "$COMPOSE_SRC" ] || { echo "FATAL: missing $COMPOSE_SRC"; exit 1; }
 
 # --- keep the spec in sync so a rebuild is reproducible --------------------
@@ -62,10 +54,7 @@ p = root / "tosapp.json"
 spec = json.loads(p.read_text(encoding="utf-8"))
 spec["version"], spec["platform"] = ver, plat
 spec["mode"], spec["init_root"] = mode, init_root
-if plat == "aarch64":
-    spec["entrypoint_file"] = "src/entrypoint.sh"
-else:
-    spec.pop("entrypoint_file", None)
+spec["entrypoint_file"] = "src/entrypoint.sh"
 p.write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 print(f"   tosapp.json: version {ver} / platform {plat} / "
       f"mode {mode} / init_root {init_root}")

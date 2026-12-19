@@ -1,5 +1,5 @@
 # ===========================================================================
-# DumbDrop for TerraMaster TOS 7 (Docker application) - linux/amd64 package
+# DumbDrop for TerraMaster TOS 7 (Docker application) - both architectures
 # ===========================================================================
 # Upstream image : dumbwareio/dumbdrop:sha-ff8f813f493e89c7da056e7a3101ce2ef48e3960
 #                  (Docker Hub, official multi-arch image, used unmodified)
@@ -11,24 +11,24 @@
 # Ports   : host 8162 -> container 3000. The host port is in the
 #           TOS-recommended 8000-19999 range and is not one of the reserved
 #           ports (22/80/443/445/3306/5050/5432/6379/8181/8443).
-# Volumes : all persistent data lives below
-#           /Volume1/DockerAppData/dumbdropdocker/. The /Volume* wildcard is
-#           deliberately NOT used: the platform does not expand it.
+# Volumes : uploads live on /data/uploads. This package points that mount at a
+#           fresh /Volume1/DockerAppData/dumbdropdocker/data-v2 directory and
+#           keeps the previous data directory at /legacy read-only for a
+#           one-time migration. The /Volume* wildcard is deliberately NOT used:
+#           the platform does not expand it.
 # TOS rules honoured: Docker Hub image with a fixed tag (never ':latest'),
 #           container_name == application id, restart: unless-stopped, no
 #           privileged mode, no network_mode: host, explicit TZ, a healthcheck
 #           on the only service, and x-app-meta as the last block.
-# User    : this amd64 package runs the service as the unprivileged uid 1000
-#           from its first instruction. The linux/amd64 flavour of the upstream
-#           image ships /usr/src/app and public/ owned by node:node (uid 1000),
-#           and the official TOS installer chowns the bind-mount source to the
-#           container user, so no root start-up step and no capability is
-#           needed. The linux/arm64 flavour is different - it ships the same
-#           tree owned by root - and is packaged separately with a documented
-#           root-init wrapper (src/docker-compose-aarch64.yml and
-#           docs/ROOT-PRIVILEGE.md). Do not copy this file into the aarch64
-#           build: uid 1000 cannot write public/*.json there and the container
-#           restart-loops (review item F2, reproduced).
+# User    : both architectures run the service as uid 1000 from the first
+#           instruction: user "1000:1000", cap_drop ALL, no-new-privileges, no
+#           cap_add and no root start-up. The arm64 image ships its application
+#           tree owned by 0/0, so src/entrypoint.sh (embedded below) copies the
+#           112 KB public/ directory into a writable run tree under /tmp and
+#           runs node from there; it never chowns the image tree and never asks
+#           for a capability. The app process (PID 1) is node as uid 1000.
+# Escaping: docker compose interpolates ${VAR}/$VAR in compose files, so any
+#           '$' meant for the shell is written '$$'.
 #
 # NOTE for maintainers: never place a comment line directly in front of a
 # "- value" sequence item (ports, volumes, ...). The official
@@ -42,7 +42,10 @@ services:
     container_name: dumbdropdocker
     restart: unless-stopped
     user: "1000:1000"
-    command: ["node", "src/server.js"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        @@ENTRYPOINT_SH@@
     cap_drop:
       - ALL
     security_opt:
@@ -54,7 +57,8 @@ services:
       HOME: "/data"
       UPLOAD_DIR: "/data/uploads"
     volumes:
-      - /Volume1/DockerAppData/dumbdropdocker/data:/data
+      - /Volume1/DockerAppData/dumbdropdocker/data-v2:/data
+      - /Volume1/DockerAppData/dumbdropdocker/data:/legacy:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
       interval: 30s

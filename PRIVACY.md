@@ -1,7 +1,7 @@
 # Privacy policy — DumbDrop for TerraMaster TOS (`dumbdropdocker`)
 
-**Last updated:** 2026-12-04
-**Applies to:** DumbDrop package version `2026.11.14-5` and later, published by
+**Last updated:** 2026-12-19
+**Applies to:** DumbDrop package version `2026.11.14-7` and later, published by
 Moechz in the TerraMaster App Center.
 **Upstream project:** <https://github.com/DumbWareio/DumbDrop>
 **Contact:** <https://github.com/Moechz/dumbdrop/issues>
@@ -24,9 +24,9 @@ run it:
 
 | Data | Where it is stored | Why |
 |---|---|---|
-| Uploaded files and their contents | `/Volume1/DockerAppData/dumbdropdocker/data/uploads/` on the NAS | This is the file drop: files you upload are kept so you can open or download them later. |
+| Uploaded files and their contents | `/Volume1/DockerAppData/dumbdropdocker/data-v2/uploads/` on the NAS | This is the file drop: files you upload are kept so you can open or download them later. |
 | Folder structure of uploaded files/folders | Same directory tree | Folder uploads keep their relative paths. |
-| Upload session metadata (`.metadata/*.meta`) | `/Volume1/DockerAppData/dumbdropdocker/data/uploads/.metadata/` | Lets a large or interrupted upload resume without re-sending finished chunks. Holds the upload id, target path, file size and last-activity time. Removed when the upload finishes; stale session files are removed automatically (see §4). |
+| Upload session metadata (`.metadata/*.meta`) | `/Volume1/DockerAppData/dumbdropdocker/data-v2/uploads/.metadata/` | Lets a large or interrupted upload resume without re-sending finished chunks. Holds the upload id, target path, file size and last-activity time. Removed when the upload finishes; stale session files are removed automatically (see §4). |
 | PIN access cookie (`DUMBDROP_PIN`) | Your browser only | Remembers that you entered the optional access PIN. It is `HttpOnly`, `SameSite=Strict`, expires after at most 24 hours, and is not sent to the packager. |
 | Container logs | Docker's log store for the container | Operational messages (start-up, upload events, rate-limit and unauthorised-access warnings, which can include a client IP address and the requested path). These stay on your NAS and are rotated/removed according to your Docker logging configuration. |
 
@@ -39,12 +39,16 @@ itself.
 ## 2. Where the data is stored
 
 - **On the NAS (persistent):**
-  `/Volume1/DockerAppData/dumbdropdocker/data/`
-  - uploads: `.../data/uploads/`
-  - upload-session metadata: `.../data/uploads/.metadata/`
-- **Inside the container:** `/data/uploads` (the same directory, bind-mounted).
-  `HOME` is set to `/data` so node/npm and the optional Apprise client have a
-  writable home; no application files are copied onto the volume.
+  `/Volume1/DockerAppData/dumbdropdocker/data-v2/`
+  - uploads: `.../data-v2/uploads/`
+  - upload-session metadata: `.../data-v2/uploads/.metadata/`
+  The previous `.../data/` folder from versions before 2026.11.14-7 is mounted
+  read-only as `/legacy` and readable uploads are copied once into `data-v2` at
+  first start. The old folder is not deleted automatically.
+- **Inside the container:** `/data/uploads` (the same directory, bind-mounted),
+  with `HOME` set to `/data` so node/npm and the optional Apprise client have a
+  writable home. The service reads the image tree and writes only the upload
+  directory and a small temporary run tree under `/tmp`.
 - **In the image:** the application code and its Node.js dependencies
   (`/usr/src/app`). The image is read-only for the service; replacing or
   updating the container does not touch your uploads.
@@ -104,7 +108,7 @@ exercise your rights directly:
 
 - **Access / portability:** uploaded files are ordinary files. Browse or copy
   them with the TOS File Manager, SSH, or any tool that can read
-  `/Volume1/DockerAppData/dumbdropdocker/data/uploads/`.
+  `/Volume1/DockerAppData/dumbdropdocker/data-v2/uploads/`.
 - **Rectification:** replace a file by uploading a corrected copy and deleting
   the old one.
 - **Erasure:** see §6 (deletion channel).
@@ -128,7 +132,7 @@ You can delete data in any of these ways:
    **download** and **delete** buttons. If a PIN is configured, the list is
    protected by the same PIN.
 2. **From the NAS:** delete the files/folders under
-   `/Volume1/DockerAppData/dumbdropdocker/data/uploads/` with the TOS File
+   `/Volume1/DockerAppData/dumbdropdocker/data-v2/uploads/` with the TOS File
    Manager (or `rm` over SSH). To remove everything, delete the whole
    `/Volume1/DockerAppData/dumbdropdocker/` folder.
 3. **Uninstall with data removal:** in App Center, uninstall DumbDrop and
@@ -141,15 +145,14 @@ in NAS snapshots or backups until those are rotated out under your own policy.
 
 ## 7. Security measures
 
-- The server process runs as the non-root user `1000`. The **x86_64** package
-  never starts as root (`user: 1000:1000`, all capabilities dropped). The
-  **aarch64** package starts with the image default user for a few hundred
-  milliseconds because the arm64 image ships its application tree owned by root
-  and the app writes two manifest files there at start-up; the wrapper repairs
-  only those writable paths and then drops to `1000` (capabilities limited to
-  CHOWN/SETUID/SETGID, `no-new-privileges`). It never runs privileged, never
-  mounts the Docker socket and does not use host networking. See
-  `docs/ROOT-PRIVILEGE.md`.
+- The server process runs as the non-root user `1000` on both architectures.
+  The container starts with `user: 1000:1000`, `cap_drop: ALL` and
+  `no-new-privileges`; it never has `cap_add`, never runs privileged, never
+  mounts the Docker socket and does not use host networking. Because the arm64
+  image ships its application tree owned by root and the app writes two manifest
+  files there at start-up, the wrapper copies the small `public/` directory to a
+  writable temporary run tree instead of chowning the image (no `chown`, no
+  `su`). See `docs/NON-ROOT.md`.
 - The optional PIN is 4–10 digits, compared in constant time, and PIN
   verification is rate-limited (5 attempts per 15 minutes per client) with a
   temporary lockout. The PIN cookie is `HttpOnly` and `SameSite=Strict`.

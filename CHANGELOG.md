@@ -2,6 +2,73 @@
 
 All notable user-visible changes to the DumbDrop TOS application package.
 
+## 2026.11.14-7 — 2026-12-19
+
+Remediation of the App Center listing review for `2026.11.14-6`
+(x86_64 message-id `<f0a02c2416cfd6673c55a56863f56516@127.0.0.1>`, aarch64
+message-id `<5288c15d345596ad14698efab9217d4a@127.0.0.1>`). The x86_64 review
+listed **C9** and **T1** in the mail and, in the attached report,
+F11/F2/F6/F7/G8/S11. The aarch64 review listed **V1** only and recorded a
+successful install/start-up. The blocking finding was the x86_64 App Center
+start-up: it installed, but the page served when opened was the NAS login page.
+This release removes the last root start-up and makes the non-root service
+independent of a stale, root-owned data directory.
+
+### Fixed
+
+- **V1 — aarch64 root start-up (and x86_64 consistency).** Both packages now
+  start with `user: "1000:1000"`, `cap_drop: ALL`, `no-new-privileges:true`, no
+  `cap_add`, no `chown`, no `su` and no root entrypoint. The arm64 image ships
+  `/usr/src/app` and `public/` owned by `0/0`; instead of chowning the image
+  tree, the wrapper copies the 112 KB `public/` directory to a writable run tree
+  under `/tmp`, symlinks `src/`, `node_modules/` and `package.json`, and starts
+  node with `--preserve-symlinks` so `__dirname` resolves to the writable copy.
+  Measured on a throwaway image with the application tree chowned to `0:0`:
+  PID 1 is `node`, uid `1000`, HTTP 200, `/usr/src/app` still root-owned.
+  See `docs/NON-ROOT.md`. No V1 exemption is required.
+- **F2 / open failed (x86_64).** The live uploads directory is now mounted from
+  a fresh `/Volume1/DockerAppData/dumbdropdocker/data-v2` (top-level, so the
+  installer creates it like any other application data directory); the previous
+  `data/` directory is mounted read-only at `/legacy` and readable uploads are
+  copied once when the new directory is empty. A stale root-owned
+  `data/uploads` from an older root-based release can no longer make uid 1000
+  exit 1, and a root-owned image tree cannot cause the public-manifest EACCES
+  either. The reviewer's device state could not be replayed; the package was
+  measured against both conditions (see `docs/NON-ROOT.md`). Port stays **8162**.
+- **C9 — description.** The English, `zh-cn` and `zh-hk` descriptions now state
+  the out-of-box behaviour (page open by default, uploads do not expire) and
+  name each optional environment setting explicitly. The previous
+  architecture-specific runtime claim was replaced by the now-true statement
+  that the container runs as uid 1000. All 23 language sections were regenerated.
+- **T1 — high/critical CVEs.** Not fixed and not claimed as fixed. A 2026-12-19
+  re-check found the upstream `main` HEAD, tags/releases and Docker Hub image
+  unchanged from the pinned commit, so there is no newer build to upgrade to.
+  An OSV inventory re-query on 2026-12-19 returned 121 unique advisories; the
+  image digest is unchanged and the 2026-12-04 component/reachability analysis in
+  `SECURITY.md` still applies. Compensating controls and the follow-up plan are
+  in `SECURITY.md`.
+- **S11.** The service runs as uid 1000 with all capabilities dropped and the
+  wrapper sets `umask 077`, so files and directories it creates are restricted.
+- **G8 and F11.** The app cannot terminate TLS itself. `important` now states
+  that it is intended for a trusted LAN and that no default account or password
+  is shipped; use a VPN or TLS reverse proxy off-LAN. Docker packages have no
+  uninstall hook, so README and the help page document both data folders and
+  manual deletion.
+
+### Changed
+
+- Version `2026.11.14-6` → **`2026.11.14-7`** (upstream base and image unchanged,
+  `dumbwareio/dumbdrop:sha-ff8f813f…`).
+- Both architectures build from the same non-root `src/docker-compose.yml`;
+  `src/docker-compose-aarch64.yml`, `docs/ROOT-PRIVILEGE.md` and
+  `docs/EXEMPTION-V1-aarch64.md` were removed. `docs/NON-ROOT.md` records the
+  per-architecture ownership evidence and the measured run-tree result.
+- `tosapp.json`: `mode: wrapper`, `init_root: false`, `entrypoint_file` for both
+  architectures; data volume `data-v2` plus the read-only legacy mount.
+- Port stays **8162** (RUNBOOK §12: a port clash is not a defect). The platform
+  still lists `alertmanagerdocker` on the same host port; this was not changed.
+- Help URL stays the rendered GitHub Pages page <https://moechz.github.io/dumbdrop/>.
+
 ## 2026.11.14-6 — 2026-12-14
 
 Remediation of the App Center listing review for `2026.11.14-5` (x86_64,
